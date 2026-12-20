@@ -1,6 +1,9 @@
 package com.example.ui.screens.map
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -35,17 +38,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,14 +63,21 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,13 +98,24 @@ import com.example.ui.components.PermissionBannerCard
 fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val view = LocalView.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val locationState by viewModel.locationState.collectAsStateWithLifecycle()
     val activeNav by viewModel.activeNav.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val voiceFallback by viewModel.voiceLanguageFallback.collectAsStateWithLifecycle()
+
+    var showExitNavDialog by remember { mutableStateOf(false) }
+    var showRouteStepsSheet by remember { mutableStateOf(false) }
 
     val hasPermission = locationState !is LocationState.PermissionRequired && locationState !is LocationState.PermissionPermanentlyDenied
+
+    DisposableEffect(activeNav != null) {
+        val previous = view.keepScreenOn
+        if (activeNav != null) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true || grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
@@ -104,8 +130,9 @@ fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
 
     BackHandler(enabled = activeNav != null || uiState.isRoutePlannerOpen || uiState.selectedPlace != null) {
         when {
+            activeNav != null -> showExitNavDialog = true
             uiState.isRoutePlannerOpen -> viewModel.closeRoutePlanner()
-            uiState.selectedPlace != null && activeNav == null -> viewModel.dismissSelectedPlace()
+            uiState.selectedPlace != null -> viewModel.dismissSelectedPlace()
         }
     }
 
@@ -120,11 +147,21 @@ fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
             selectedRouteIndex = if (activeNav != null) 0 else uiState.selectedRouteIndex,
             selectedPlace = activeNav?.destination ?: uiState.selectedPlace,
             cameraCommand = uiState.cameraCommand, onCameraCommandConsumed = viewModel::consumeCameraCommand,
-            onUserPanMap = viewModel::onUserPanMap, onMapLongPress = viewModel::onMapLongPress, onBoundsChanged = viewModel::onBoundsChanged
+            onUserPanMap = viewModel::onUserPanMap, onMapLongPress = viewModel::onMapLongPress,
+            onBoundsChanged = viewModel::onBoundsChanged,
+            onBearingChanged = viewModel::onBearingChanged,
+            onSelectAlternativeRoute = { idx -> if (activeNav == null) viewModel.selectRouteAlternative(idx) }
         )
 
         if (activeNav != null) {
-            NavigationTopBanner(activeNav!!, settings.distanceUnit, viewModel::toggleNavVoiceMute, Modifier.align(Alignment.TopCenter))
+            NavigationTopBanner(
+                navState = activeNav!!,
+                distanceUnit = settings.distanceUnit,
+                isVoiceFallbackToEnglish = voiceFallback,
+                onToggleMute = viewModel::toggleNavVoiceMute,
+                onOpenSteps = { showRouteStepsSheet = true },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         } else {
             Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Surface(onClick = { viewModel.openSearch(SearchTargetField.DESTINATION) }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), tonalElevation = 8.dp, modifier = Modifier.fillMaxWidth().height(54.dp).testTag("map_search_bar")) {
@@ -156,14 +193,34 @@ fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        if (activeNav == null && !uiState.isRoutePlannerOpen) {
-            Column(modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val lowerControlsBottomPadding = when {
+            activeNav != null -> 168.dp
+            uiState.isRoutePlannerOpen -> 310.dp
+            uiState.selectedPlace != null -> 196.dp
+            else -> 20.dp
+        }
+        Column(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = lowerControlsBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (activeNav == null && !uiState.isRoutePlannerOpen) {
                 MapControlButton({ viewModel.setStyleSheetOpen(true) }, "map_style_button") { Icon(Icons.Rounded.Layers, strings.mapStyles, modifier = Modifier.size(22.dp)) }
                 MapControlButton(viewModel::toggle3DMode, "map_3d_toggle") {
                     Text(if (settings.is3DMode) strings.mode3D else strings.mode2D, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = if (settings.is3DMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
                 }
                 MapControlButton(viewModel::zoomIn, "map_zoom_in") { Icon(Icons.Rounded.Add, "Zoom in", modifier = Modifier.size(22.dp)) }
                 MapControlButton(viewModel::zoomOut, "map_zoom_out") { Icon(Icons.Rounded.Remove, "Zoom out", modifier = Modifier.size(22.dp)) }
+            }
+            MapControlButton(viewModel::resetNorth, "map_compass_button") {
+                Icon(
+                    imageVector = Icons.Rounded.Navigation,
+                    contentDescription = strings.compassLabel,
+                    tint = if (kotlin.math.abs(uiState.cameraBearing) > 2.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = -uiState.cameraBearing.toFloat() }
+                )
+            }
+            if (activeNav == null && !uiState.isRoutePlannerOpen) {
                 MapControlButton(
                     onClick = { if (hasPermission) viewModel.onCenterOnGps() else permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
                     testTag = "map_gps_button",
@@ -187,7 +244,21 @@ fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
             }
             AnimatedVisibility(visible = activeNav == null && !uiState.isRoutePlannerOpen && uiState.selectedPlace != null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                 uiState.selectedPlace?.let { place ->
-                    SelectedPlaceCard(place, { viewModel.openRoutePlanner(place) }, { viewModel.saveSelectedPlace(SavedPlaceCategory.FAVORITE) }, { viewModel.saveSelectedPlace(SavedPlaceCategory.HOME) }, { viewModel.saveSelectedPlace(SavedPlaceCategory.WORK) }, viewModel::dismissSelectedPlace)
+                    SelectedPlaceCard(
+                        place = place,
+                        onRouteClick = { viewModel.openRoutePlanner(place) },
+                        onSaveFavorite = { viewModel.saveSelectedPlace(SavedPlaceCategory.FAVORITE) },
+                        onSetHome = { viewModel.saveSelectedPlace(SavedPlaceCategory.HOME) },
+                        onSetWork = { viewModel.saveSelectedPlace(SavedPlaceCategory.WORK) },
+                        onShare = { sharePlace(context, place) },
+                        onCopyCoords = {
+                            val coords = String.format(java.util.Locale.US, "%.5f, %.5f", place.location.latitude, place.location.longitude)
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText(place.name, coords))
+                            viewModel.showSnackbar(strings.copiedCoords)
+                        },
+                        onDismiss = viewModel::dismissSelectedPlace
+                    )
                 }
             }
         }
@@ -233,7 +304,45 @@ fun MapScreen(viewModel: MapViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+
+        if (showRouteStepsSheet && activeNav != null) {
+            RouteStepsSheet(activeNav!!, settings.distanceUnit) { showRouteStepsSheet = false }
+        }
+
+        if (showExitNavDialog && activeNav != null) {
+            AlertDialog(
+                onDismissRequest = { showExitNavDialog = false },
+                title = { Text(strings.exitNavTitle) },
+                text = { Text(strings.exitNavBody) },
+                confirmButton = {
+                    Button(
+                        onClick = { showExitNavDialog = false; showRouteStepsSheet = false; viewModel.stopNavigation() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("confirm_exit_nav_button")
+                    ) { Text(strings.stopNavigation) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitNavDialog = false }) { Text(strings.continueNav) }
+                }
+            )
+        }
     }
+}
+
+private fun sharePlace(context: Context, place: Place) {
+    val coords = String.format(java.util.Locale.US, "%.5f,%.5f", place.location.latitude, place.location.longitude)
+    val osmLink = "https://www.openstreetmap.org/?mlat=${place.location.latitude}&mlon=${place.location.longitude}#map=16/${place.location.latitude}/${place.location.longitude}"
+    val body = buildString {
+        append(place.name)
+        if (place.subtitle.isNotBlank()) append("\n${place.subtitle}")
+        append("\ngeo:$coords\n$osmLink")
+    }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, place.name)
+        putExtra(Intent.EXTRA_TEXT, body)
+    }
+    runCatching { context.startActivity(Intent.createChooser(intent, place.name)) }
 }
 
 @Composable
@@ -244,7 +353,16 @@ private fun MapControlButton(onClick: () -> Unit, testTag: String, containerColo
 }
 
 @Composable
-private fun SelectedPlaceCard(place: Place, onRouteClick: () -> Unit, onSaveFavorite: () -> Unit, onSetHome: () -> Unit, onSetWork: () -> Unit, onDismiss: () -> Unit) {
+private fun SelectedPlaceCard(
+    place: Place,
+    onRouteClick: () -> Unit,
+    onSaveFavorite: () -> Unit,
+    onSetHome: () -> Unit,
+    onSetWork: () -> Unit,
+    onShare: () -> Unit,
+    onCopyCoords: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val strings = LocalAppStrings.current
     Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 10.dp) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -265,14 +383,36 @@ private fun SelectedPlaceCard(place: Place, onRouteClick: () -> Unit, onSaveFavo
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onSetHome).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Home, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(strings.setAsHome, style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    PlaceActionChip(Icons.Rounded.Home, strings.setAsHome, "place_set_home_chip", onSetHome)
                 }
-                Row(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onSetWork).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Work, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(strings.setAsWork, style = MaterialTheme.typography.labelMedium)
+                item {
+                    PlaceActionChip(Icons.Rounded.Work, strings.setAsWork, "place_set_work_chip", onSetWork)
+                }
+                item {
+                    PlaceActionChip(Icons.Rounded.Share, strings.sharePlace, "place_share_chip", onShare)
+                }
+                item {
+                    PlaceActionChip(Icons.Rounded.ContentCopy, strings.copyCoords, "place_copy_coords_chip", onCopyCoords)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaceActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, testTag: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.height(48.dp).testTag(testTag)
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

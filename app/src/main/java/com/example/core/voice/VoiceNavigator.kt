@@ -6,6 +6,9 @@ import com.example.core.model.AppLanguage
 import com.example.core.model.DistanceUnit
 import com.example.core.model.RouteStep
 import com.example.core.routing.GeoMath
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 class VoiceNavigator(context: Context) : TextToSpeech.OnInitListener {
@@ -13,6 +16,8 @@ class VoiceNavigator(context: Context) : TextToSpeech.OnInitListener {
     private var isReady = false
     private var currentLanguage: AppLanguage = AppLanguage.ENGLISH
     private var lastAnnouncedKey: String? = null
+    private val _languageFallbackToEnglish = MutableStateFlow(false)
+    val languageFallbackToEnglish: StateFlow<Boolean> = _languageFallbackToEnglish.asStateFlow()
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) { isReady = true; applyLanguage(currentLanguage) }
@@ -28,7 +33,9 @@ class VoiceNavigator(context: Context) : TextToSpeech.OnInitListener {
             AppLanguage.UZBEK -> Locale.forLanguageTag("uz-UZ")
         }
         val res = engine.setLanguage(locale)
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) engine.setLanguage(Locale.US)
+        val missing = res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED
+        if (missing) engine.setLanguage(Locale.US)
+        _languageFallbackToEnglish.value = missing && language != AppLanguage.ENGLISH
         engine.setSpeechRate(1.0f)
     }
 

@@ -79,7 +79,9 @@ fun JavigationMapView(
     onCameraCommandConsumed: () -> Unit,
     onUserPanMap: () -> Unit,
     onMapLongPress: (GeoPoint) -> Unit,
-    onBoundsChanged: (MapCameraBounds) -> Unit
+    onBoundsChanged: (MapCameraBounds) -> Unit,
+    onBearingChanged: (Double) -> Unit = {},
+    onSelectAlternativeRoute: (Int) -> Unit = {}
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -89,6 +91,8 @@ fun JavigationMapView(
     val latestLongPress by rememberUpdatedState(onMapLongPress)
     val latestUserPan by rememberUpdatedState(onUserPanMap)
     val latestBoundsChanged by rememberUpdatedState(onBoundsChanged)
+    val latestBearingChanged by rememberUpdatedState(onBearingChanged)
+    val latestSelectAltRoute by rememberUpdatedState(onSelectAlternativeRoute)
 
     val mapView = rememberMapViewWithLifecycle(lifecycleOwner)
 
@@ -103,10 +107,9 @@ fun JavigationMapView(
                         isTiltGesturesEnabled = true
                         isZoomGesturesEnabled = true
                         isScrollGesturesEnabled = true
-                        isCompassEnabled = true
-                        compassGravity = Gravity.TOP or Gravity.END
-                        isAttributionEnabled = true
-                        attributionGravity = Gravity.BOTTOM or Gravity.START
+                        isCompassEnabled = false
+                        compassGravity = Gravity.BOTTOM or Gravity.END
+                        isAttributionEnabled = false
                         isLogoEnabled = false
                     }
                     map.cameraPosition = CameraPosition.Builder()
@@ -117,12 +120,25 @@ fun JavigationMapView(
                     map.addOnCameraMoveStartedListener { reason ->
                         if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) latestUserPan()
                     }
+                    map.addOnCameraMoveListener {
+                        latestBearingChanged(map.cameraPosition.bearing)
+                    }
                     map.addOnCameraIdleListener {
+                        latestBearingChanged(map.cameraPosition.bearing)
                         val visible = map.projection.visibleRegion.latLngBounds
                         val target = map.cameraPosition.target ?: return@addOnCameraIdleListener
                         latestBoundsChanged(
                             MapCameraBounds(visible.latitudeNorth, visible.latitudeSouth, visible.longitudeEast, visible.longitudeWest, GeoPoint(target.latitude, target.longitude), map.cameraPosition.zoom)
                         )
+                    }
+                    map.addOnMapClickListener { latLng ->
+                        val screenPt = map.projection.toScreenLocation(latLng)
+                        val features = map.queryRenderedFeatures(screenPt, LYR_ROUTE_ALT)
+                        val hit = features.firstOrNull { it.hasProperty("routeIndex") }
+                        if (hit != null) {
+                            latestSelectAltRoute(hit.getNumberProperty("routeIndex").toInt())
+                            true
+                        } else false
                     }
                     map.addOnMapLongClickListener { latLng ->
                         latestLongPress(GeoPoint(latLng.latitude, latLng.longitude)); true
@@ -290,7 +306,9 @@ private fun updateRouteLayers(style: Style, routes: List<RouteOption>, selectedI
     } else emptyList()
     val altFeatures = routes.mapIndexedNotNull { i, opt ->
         if (i == selectedIndex || opt.geometry.size < 2) null
-        else Feature.fromGeometry(LineString.fromLngLats(opt.geometry.map { Point.fromLngLat(it.longitude, it.latitude) }))
+        else Feature.fromGeometry(LineString.fromLngLats(opt.geometry.map { Point.fromLngLat(it.longitude, it.latitude) })).apply {
+            addNumberProperty("routeIndex", i)
+        }
     }
     primarySrc.setGeoJson(FeatureCollection.fromFeatures(primaryFeatures))
     altSrc.setGeoJson(FeatureCollection.fromFeatures(altFeatures))

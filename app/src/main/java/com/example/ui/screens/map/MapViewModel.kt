@@ -50,6 +50,7 @@ data class MapScreenUiState(
     val isStyleSheetOpen: Boolean = false,
     val cameraCommand: MapCameraCommand? = null,
     val lastBounds: MapCameraBounds? = null,
+    val cameraBearing: Double = 0.0,
     val snackbarMessage: String? = null
 )
 
@@ -66,6 +67,7 @@ class MapViewModel(
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val locationState: StateFlow<LocationState> = locationTracker.locationState
     val recentSearches: StateFlow<List<RecentSearch>> = searchRepository.recentSearches.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val voiceLanguageFallback: StateFlow<Boolean> = voiceNavigator.languageFallbackToEnglish
 
     private val _uiState = MutableStateFlow(MapScreenUiState())
     val uiState: StateFlow<MapScreenUiState> = _uiState.asStateFlow()
@@ -244,8 +246,15 @@ class MapViewModel(
     fun selectMapStyle(style: MapStyleOption) { viewModelScope.launch { settingsRepository.setMapStyle(style) } }
     fun zoomIn() { _uiState.update { it.copy(cameraCommand = MapCameraCommand.ZoomIn, followLocation = false) } }
     fun zoomOut() { _uiState.update { it.copy(cameraCommand = MapCameraCommand.ZoomOut, followLocation = false) } }
+    fun resetNorth() { _uiState.update { it.copy(cameraCommand = MapCameraCommand.ResetNorth) } }
+    fun onBearingChanged(bearing: Double) {
+        if (kotlin.math.abs(_uiState.value.cameraBearing - bearing) > 0.5) {
+            _uiState.update { it.copy(cameraBearing = bearing) }
+        }
+    }
     fun consumeCameraCommand() { _uiState.update { it.copy(cameraCommand = null) } }
     fun onBoundsChanged(bounds: MapCameraBounds) { _uiState.update { it.copy(lastBounds = bounds) } }
+    fun showSnackbar(message: String) { _uiState.update { it.copy(snackbarMessage = message) } }
     fun consumeSnackbar() { _uiState.update { it.copy(snackbarMessage = null) } }
 
     fun loadCachedRouteAndPreview(routeId: Long) {

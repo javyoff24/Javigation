@@ -139,7 +139,17 @@ fun ProfileScreen(viewModel: ProfileViewModel, onOpenOfflineMaps: () -> Unit, mo
     if (showThemeDialog) OptionPickerDialog(strings.themeLabel, AppThemeMode.entries, settings.themeMode, { when (it) { AppThemeMode.SYSTEM -> strings.themeSystem; AppThemeMode.DARK -> strings.themeDark; AppThemeMode.LIGHT -> strings.themeLight } }, { viewModel.setThemeMode(it); showThemeDialog = false }, { showThemeDialog = false })
     if (showUnitDialog) OptionPickerDialog(strings.distanceUnitLabel, DistanceUnit.entries, settings.distanceUnit, { if (it == DistanceUnit.KILOMETERS) strings.unitKm else strings.unitMi }, { viewModel.setDistanceUnit(it); showUnitDialog = false }, { showUnitDialog = false })
     if (showStyleDialog) OptionPickerDialog(strings.mapStyleLabel, MapStyleOption.entries, settings.mapStyle, { strings.styleLabel(it) }, { viewModel.setMapStyle(it); showStyleDialog = false }, { showStyleDialog = false })
-    if (showAboutDialog) AlertDialog(onDismissRequest = { showAboutDialog = false }, title = { Text(strings.aboutTitle) }, text = { Text(strings.aboutBody) }, confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text(strings.done) } })
+    if (showAboutDialog) AlertDialog(
+        onDismissRequest = { showAboutDialog = false },
+        title = { Text(strings.aboutTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(strings.aboutBody)
+                Text(strings.attributionText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text(strings.done) } }
+    )
 }
 
 @Composable

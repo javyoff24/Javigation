@@ -142,7 +142,16 @@ data class AppStrings(
     val styleFiord: String,
     val styleDark: String,
     val viewOnMap: String,
-    val swapPoints: String
+    val swapPoints: String,
+    val compassLabel: String,
+    val exitNavTitle: String,
+    val exitNavBody: String,
+    val continueNav: String,
+    val routeStepsTitle: String,
+    val sharePlace: String,
+    val copyCoords: String,
+    val copiedCoords: String,
+    val voicePackFallbackNote: String
 ) {
     fun categoryLabel(category: ExploreCategory): String = when (category) {
         ExploreCategory.RESTAURANTS -> catRestaurants
@@ -215,7 +224,16 @@ val EnglishStrings = AppStrings(
     aboutBody = "Javigation v1.0 · Open-source cartography powered by MapLibre Native, OpenFreeMap, OpenStreetMap, Photon, Nominatim, Valhalla, and OSRM. No hardcoded API keys.",
     attributionText = "© OpenStreetMap contributors · OpenFreeMap",
     styleLiberty = "Liberty", styleBright = "Bright", stylePositron = "Positron", styleFiord = "Fiord", styleDark = "Dark",
-    viewOnMap = "Show on map", swapPoints = "Swap"
+    viewOnMap = "Show on map", swapPoints = "Swap",
+    compassLabel = "Compass — tap for North",
+    exitNavTitle = "End navigation?",
+    exitNavBody = "Stop active turn-by-turn guidance and return to the map?",
+    continueNav = "Keep going",
+    routeStepsTitle = "Route steps",
+    sharePlace = "Share",
+    copyCoords = "Copy coords",
+    copiedCoords = "Coordinates copied",
+    voicePackFallbackNote = "Selected voice language is not installed on this device; using English TTS."
 )
 
 val UzbekStrings = AppStrings(
@@ -268,7 +286,16 @@ val UzbekStrings = AppStrings(
     aboutBody = "Javigation v1.0 · MapLibre Native, OpenFreeMap, OpenStreetMap, Photon, Nominatim, Valhalla va OSRM asosidagi ochiq navigatsiya ilovasi.",
     attributionText = "© OpenStreetMap ishtirokchilari · OpenFreeMap",
     styleLiberty = "Liberty", styleBright = "Bright", stylePositron = "Positron", styleFiord = "Fiord", styleDark = "Dark",
-    viewOnMap = "Xaritada", swapPoints = "Almashtirish"
+    viewOnMap = "Xaritada", swapPoints = "Almashtirish",
+    compassLabel = "Kompas — shimolga burish",
+    exitNavTitle = "Navigatsiyani yakunlaysizmi?",
+    exitNavBody = "Faol yo‘l ko‘rsatkichni to‘xtatib xaritaga qaytasizmi?",
+    continueNav = "Davom etish",
+    routeStepsTitle = "Marshrut bosqichlari",
+    sharePlace = "Ulashish",
+    copyCoords = "Koordinata",
+    copiedCoords = "Koordinatalar nusxalandi",
+    voicePackFallbackNote = "Tanlangan til ovozi qurilmada o‘rnatilmagan; inglizcha ovoz ishlatiladi."
 )
 
 val RussianStrings = AppStrings(
@@ -321,7 +348,16 @@ val RussianStrings = AppStrings(
     aboutBody = "Javigation v1.0 · Навигация на открытых данных: MapLibre Native, OpenFreeMap, OpenStreetMap, Photon, Nominatim, Valhalla и OSRM.",
     attributionText = "© Участники OpenStreetMap · OpenFreeMap",
     styleLiberty = "Liberty", styleBright = "Bright", stylePositron = "Positron", styleFiord = "Fiord", styleDark = "Dark",
-    viewOnMap = "На карте", swapPoints = "Поменять"
+    viewOnMap = "На карте", swapPoints = "Поменять",
+    compassLabel = "Компас — повернуть на север",
+    exitNavTitle = "Завершить навигацию?",
+    exitNavBody = "Остановить активное ведение по маршруту и вернуться к карте?",
+    continueNav = "Продолжить",
+    routeStepsTitle = "Шаги маршрута",
+    sharePlace = "Поделиться",
+    copyCoords = "Координаты",
+    copiedCoords = "Координаты скопированы",
+    voicePackFallbackNote = "Выбранный голосовой пакет не установлен; используется английский TTS."
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

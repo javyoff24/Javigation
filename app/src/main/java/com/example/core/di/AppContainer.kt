@@ -37,7 +37,7 @@ class AppContainer(context: Context) {
     private val osrmApi: OsrmApi = buildRetrofit("https://routing.openstreetmap.de/").create(OsrmApi::class.java)
     private val overpassApi: OverpassApi = buildRetrofit("https://overpass-api.de/").create(OverpassApi::class.java)
 
-    val searchRepository = SearchRepository(photonApi, nominatimApi, database.recentSearchDao())
+    val searchRepository = SearchRepository(photonApi, nominatimApi, database.recentSearchDao(), database.savedPlaceDao())
     val exploreRepository = ExploreRepository(overpassApi, photonApi)
     val routingRepository = RoutingRepository(valhallaApi, osrmApi, database.cachedRouteDao())
     val savedPlacesRepository = SavedPlacesRepository(database.savedPlaceDao(), database.placeCollectionDao())

@@ -2,6 +2,7 @@ package com.example.core.search
 
 import com.example.core.database.RecentSearchDao
 import com.example.core.database.RecentSearchEntity
+import com.example.core.database.SavedPlaceDao
 import com.example.core.model.AppLanguage
 import com.example.core.model.GeoPoint
 import com.example.core.model.Place
@@ -11,6 +12,7 @@ import com.example.core.network.PhotonApi
 import com.example.core.routing.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -19,7 +21,8 @@ import org.json.JSONObject
 class SearchRepository(
     private val photonApi: PhotonApi,
     private val nominatimApi: NominatimApi,
-    private val recentSearchDao: RecentSearchDao
+    private val recentSearchDao: RecentSearchDao,
+    private val savedPlaceDao: SavedPlaceDao
 ) {
     val recentSearches: Flow<List<RecentSearch>> = recentSearchDao.observeRecent().map { list ->
         list.map {
@@ -41,9 +44,30 @@ class SearchRepository(
                 val raw = nominatimApi.search(trimmed, limit = limit.coerceAtMost(8), acceptLanguage = language.code).string()
                 parseNominatimArray(raw, biasLocation)
             }.onSuccess { return@withContext Result.success(it) }
-                .onFailure { return@withContext Result.failure(photonResult.exceptionOrNull() ?: it) }
+                .onFailure { err ->
+                    val offlineMatches = searchLocalOfflinePlaces(trimmed, biasLocation)
+                    if (offlineMatches.isNotEmpty()) return@withContext Result.success(offlineMatches)
+                    return@withContext Result.failure(photonResult.exceptionOrNull() ?: err)
+                }
             Result.success(emptyList())
         }
+
+    private suspend fun searchLocalOfflinePlaces(query: String, biasLocation: GeoPoint?): List<Place> {
+        val needle = query.lowercase()
+        val savedMatches = savedPlaceDao.observeAll().first()
+            .filter { it.title.lowercase().contains(needle) || it.address.lowercase().contains(needle) || it.note.lowercase().contains(needle) }
+            .map {
+                val pt = GeoPoint(it.latitude, it.longitude)
+                Place("offline_saved_${it.id}", it.title, it.address.ifBlank { it.note }, it.address, pt, "offline_saved", biasLocation?.let { b -> GeoMath.haversineMeters(b, pt) })
+            }
+        val recentMatches = recentSearchDao.observeRecent().first()
+            .filter { it.placeName.lowercase().contains(needle) || it.query.lowercase().contains(needle) || it.subtitle.lowercase().contains(needle) }
+            .map {
+                val pt = GeoPoint(it.latitude, it.longitude)
+                Place("offline_rec_${it.id}", it.placeName, it.subtitle, it.subtitle, pt, "offline_recent", biasLocation?.let { b -> GeoMath.haversineMeters(b, pt) })
+            }
+        return (savedMatches + recentMatches).distinctBy { "${it.name}_${it.location.latitude}_${it.location.longitude}" }.take(12)
+    }
 
     suspend fun reverseGeocode(point: GeoPoint, language: AppLanguage): Place? = withContext(Dispatchers.IO) {
         runCatching {

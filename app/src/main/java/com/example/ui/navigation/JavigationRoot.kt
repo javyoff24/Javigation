@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +57,7 @@ import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.stringsFor
 import com.example.core.map.MapCameraBounds
 import com.example.core.model.AppSettings
+import com.example.core.model.Place
 import com.example.ui.components.JavigationLogoMark
 import com.example.ui.screens.explore.ExploreScreen
 import com.example.ui.screens.explore.ExploreViewModel
@@ -79,7 +81,11 @@ enum class JavigationTab(val selectedIcon: ImageVector, val unselectedIcon: Imag
 }
 
 @Composable
-fun JavigationRoot(container: AppContainer) {
+fun JavigationRoot(
+    container: AppContainer,
+    incomingPlace: Place? = null,
+    onIncomingPlaceConsumed: () -> Unit = {}
+) {
     val factory = JavigationViewModelFactory(container)
     val mapViewModel: MapViewModel = viewModel(factory = factory)
     val exploreViewModel: ExploreViewModel = viewModel(factory = factory)
@@ -92,6 +98,14 @@ fun JavigationRoot(container: AppContainer) {
     val mapUiState by mapViewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by rememberSaveable { mutableStateOf(JavigationTab.MAP) }
     val strings = stringsFor(settings.language)
+
+    LaunchedEffect(incomingPlace) {
+        if (incomingPlace != null) {
+            currentTab = JavigationTab.MAP
+            mapViewModel.onExternalPlaceSelected(incomingPlace, startRouteImmediately = false)
+            onIncomingPlaceConsumed()
+        }
+    }
 
     BackHandler(enabled = currentTab != JavigationTab.MAP) { currentTab = JavigationTab.MAP }
 

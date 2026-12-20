@@ -34,7 +34,7 @@ class RoutingRepository(
                 cachePrimaryRoute(origin, destination, routes.first())
                 return@withContext Result.success(routes)
             }
-            val osrmAttempt = runCatching { fetchOsrmRoutes(origin, destination.location, mode) }
+            val osrmAttempt = runCatching { fetchOsrmRoutes(origin, destination.location, mode, settings.language) }
             if (osrmAttempt.isSuccess && !osrmAttempt.getOrNull().isNullOrEmpty()) {
                 val routes = osrmAttempt.getOrThrow()
                 cachePrimaryRoute(origin, destination, routes.first())
@@ -59,7 +59,7 @@ class RoutingRepository(
 
     suspend fun deleteCachedRoute(id: Long) = withContext(Dispatchers.IO) { cachedRouteDao.deleteById(id) }
 
-    private suspend fun fetchOsrmRoutes(origin: GeoPoint, dest: GeoPoint, mode: TransportMode): List<RouteOption> {
+    private suspend fun fetchOsrmRoutes(origin: GeoPoint, dest: GeoPoint, mode: TransportMode, language: AppLanguage): List<RouteOption> {
         val coords = "${origin.longitude},${origin.latitude};${dest.longitude},${dest.latitude}"
         val root = JSONObject(osrmApi.route(mode.osrmBasePath, mode.osrmProfile, coords).string())
         if (root.optString("code") != "Ok") throw IllegalStateException("OSRM error: ${root.optString("code")}")
@@ -85,10 +85,11 @@ class RoutingRepository(
                         val loc = if (locArr != null && locArr.length() >= 2) GeoPoint(locArr.optDouble(1), locArr.optDouble(0)) else points.firstOrNull() ?: origin
                         val street = st.optString("name")
                         val type = mv.optString("type"); val mod = mv.optString("modifier")
-                        steps.add(RouteStep(buildHumanInstruction(type, mod, street), street, st.optDouble("distance"), st.optDouble("duration"), mapOsrmManeuver(type, mod), loc))
+                        steps.add(RouteStep(buildHumanInstruction(type, mod, street, language), street, st.optDouble("distance"), st.optDouble("duration"), mapOsrmManeuver(type, mod), loc))
                     }
                 }
-                add(RouteOption("osrm_${mode.key}_$i", mainSummary.ifBlank { if (i == 0) "Fastest route" else "Alternative ${i + 1}" }, mode, r.optDouble("distance"), r.optDouble("duration"), points, steps, "OSRM"))
+                val fallbackSummary = localizedRouteSummary(i, language)
+                add(RouteOption("osrm_${mode.key}_$i", mainSummary.ifBlank { fallbackSummary }, mode, r.optDouble("distance"), r.optDouble("duration"), points, steps, "OSRM"))
             }
         }
     }
@@ -131,7 +132,8 @@ class RoutingRepository(
                 }
             }
             if (allPoints.isEmpty()) return@mapIndexedNotNull null
-            RouteOption("valhalla_${mode.key}_$idx", if (idx == 0) allSteps.firstOrNull { it.streetName.isNotBlank() }?.streetName?.let { "Via $it" } ?: "Recommended route" else "Alternative ${idx + 1}", mode, summary.optDouble("length") * 1000.0, summary.optDouble("time"), allPoints, allSteps, "Valhalla")
+            val fallbackSummary = localizedRouteSummary(idx, settings.language)
+            RouteOption("valhalla_${mode.key}_$idx", if (idx == 0) allSteps.firstOrNull { it.streetName.isNotBlank() }?.streetName?.let { "${viaPrefix(settings.language)} $it" } ?: fallbackSummary else fallbackSummary, mode, summary.optDouble("length") * 1000.0, summary.optDouble("time"), allPoints, allSteps, "Valhalla")
         }
     }
 
@@ -171,20 +173,86 @@ class RoutingRepository(
         }
     }
 
-    private fun buildHumanInstruction(type: String, mod: String, street: String): String {
-        val onto = if (street.isNotBlank()) " onto $street" else ""
-        return when (type) {
-            "depart" -> "Head ${mod.ifBlank { "forward" }}$onto"; "arrive" -> "Arrive at destination"
-            "roundabout", "rotary" -> "Enter roundabout$onto"; "merge" -> "Merge$onto"
-            "fork" -> "Keep ${mod.ifBlank { "straight" }}$onto"; "continue" -> "Continue ${mod.ifBlank { "straight" }}$onto"
-            "new name" -> "Continue$onto"
-            "turn", "end of road", "on ramp", "off ramp" -> when (mod) {
-                "uturn" -> "Make a U-turn$onto"; "slight left" -> "Keep slightly left$onto"; "slight right" -> "Keep slightly right$onto"
-                "sharp left" -> "Turn sharp left$onto"; "sharp right" -> "Turn sharp right$onto"
-                "left" -> "Turn left$onto"; "right" -> "Turn right$onto"; else -> "Continue$onto"
-            }
-            else -> "Continue$onto"
-        }.trim()
+    private fun localizedRouteSummary(index: Int, language: AppLanguage): String = when (language) {
+        AppLanguage.UZBEK -> if (index == 0) "Eng tez yo‘l" else "Variant ${index + 1}"
+        AppLanguage.RUSSIAN -> if (index == 0) "Быстрый маршрут" else "Вариант ${index + 1}"
+        AppLanguage.ENGLISH -> if (index == 0) "Fastest route" else "Alternative ${index + 1}"
+    }
+
+    private fun viaPrefix(language: AppLanguage): String = when (language) {
+        AppLanguage.UZBEK -> "Orqali:"
+        AppLanguage.RUSSIAN -> "Через"
+        AppLanguage.ENGLISH -> "Via"
+    }
+
+    private fun buildHumanInstruction(type: String, mod: String, street: String, language: AppLanguage): String = when (language) {
+        AppLanguage.UZBEK -> {
+            val onto = if (street.isNotBlank()) " ($street)" else ""
+            when (type) {
+                "depart" -> "Harakatni boshlang$onto"
+                "arrive" -> "Manzilga yetib keldingiz"
+                "roundabout", "rotary" -> "Aylanma yo‘lga kiring$onto"
+                "merge" -> "Yo‘lga qo‘shiling$onto"
+                "fork" -> if (mod.contains("left")) "Chapdan yuring$onto" else "O‘ngdan yuring$onto"
+                "continue", "new name" -> "To‘g‘riga davom eting$onto"
+                "turn", "end of road", "on ramp", "off ramp" -> when (mod) {
+                    "uturn" -> "Ortga qayriling$onto"
+                    "slight left" -> "Biroz chapga yuring$onto"
+                    "slight right" -> "Biroz o‘ngga yuring$onto"
+                    "sharp left" -> "Keskin chapga buriling$onto"
+                    "sharp right" -> "Keskin o‘ngga buriling$onto"
+                    "left" -> "Chapga buriling$onto"
+                    "right" -> "O‘ngga buriling$onto"
+                    else -> "Davom eting$onto"
+                }
+                else -> "Davom eting$onto"
+            }.trim()
+        }
+        AppLanguage.RUSSIAN -> {
+            val onto = if (street.isNotBlank()) " на $street" else ""
+            when (type) {
+                "depart" -> "Начните движение$onto"
+                "arrive" -> "Вы прибыли в пункт назначения"
+                "roundabout", "rotary" -> "Въезжайте на кольцо$onto"
+                "merge" -> "Перестройтесь$onto"
+                "fork" -> if (mod.contains("left")) "Держитесь левее$onto" else "Держитесь правее$onto"
+                "continue", "new name" -> "Двигайтесь прямо$onto"
+                "turn", "end of road", "on ramp", "off ramp" -> when (mod) {
+                    "uturn" -> "Выполните разворот$onto"
+                    "slight left" -> "Держитесь чуть левее$onto"
+                    "slight right" -> "Держитесь чуть правее$onto"
+                    "sharp left" -> "Резко поверните налево$onto"
+                    "sharp right" -> "Резко поверните направо$onto"
+                    "left" -> "Поверните налево$onto"
+                    "right" -> "Поверните направо$onto"
+                    else -> "Продолжайте движение$onto"
+                }
+                else -> "Продолжайте движение$onto"
+            }.trim()
+        }
+        AppLanguage.ENGLISH -> {
+            val onto = if (street.isNotBlank()) " onto $street" else ""
+            when (type) {
+                "depart" -> "Head ${mod.ifBlank { "forward" }}$onto"
+                "arrive" -> "Arrive at destination"
+                "roundabout", "rotary" -> "Enter roundabout$onto"
+                "merge" -> "Merge$onto"
+                "fork" -> "Keep ${mod.ifBlank { "straight" }}$onto"
+                "continue" -> "Continue ${mod.ifBlank { "straight" }}$onto"
+                "new name" -> "Continue$onto"
+                "turn", "end of road", "on ramp", "off ramp" -> when (mod) {
+                    "uturn" -> "Make a U-turn$onto"
+                    "slight left" -> "Keep slightly left$onto"
+                    "slight right" -> "Keep slightly right$onto"
+                    "sharp left" -> "Turn sharp left$onto"
+                    "sharp right" -> "Turn sharp right$onto"
+                    "left" -> "Turn left$onto"
+                    "right" -> "Turn right$onto"
+                    else -> "Continue$onto"
+                }
+                else -> "Continue$onto"
+            }.trim()
+        }
     }
 
     private fun mapValhallaManeuver(code: Int): ManeuverType = when (code) {
