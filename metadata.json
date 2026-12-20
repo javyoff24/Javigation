@@ -1,0 +1,6 @@
+{
+  "name": "Javigation",
+  "description": "Modern OpenStreetMap navigation app powered by MapLibre with real GPS, turn-by-turn voice routing, search, explore, saved places, and offline maps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
